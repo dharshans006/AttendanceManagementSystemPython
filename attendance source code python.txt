@@ -1,0 +1,218 @@
+
+import cv2
+import sqlite3
+import threading
+from flask import Flask, render_template_string, redirect
+from datetime import datetime
+app = Flask(__name__)
+scanned_data = {"name": None}
+DB = 'attendance.db'
+def init_db():
+with sqlite3.connect(DB) as c:
+c.execute("""
+CREATE TABLE IF NOT EXISTS attendance (
+id INTEGER PRIMARY KEY,
+name TEXT,
+timestamp TEXT
+)
+""")
+def mark_attendance(name):
+with sqlite3.connect(DB) as c:
+c.execute(
+"INSERT INTO attendance (name, timestamp) VALUES (?, ?)",
+(name, datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+14
+)
+scanned_data["name"] = name
+def scan_qr():
+cap = cv2.VideoCapture(0)
+detector = cv2.QRCodeDetector()
+while True:
+ret, frame = cap.read()
+if not ret:
+break
+data, _, _ = detector.detectAndDecode(frame)
+if data:
+mark_attendance(data)
+break
+cv2.imshow("Scan QR (Q to quit)", frame)
+if cv2.waitKey(1) & 0xFF == ord('q'):
+break
+cap.release()
+cv2.destroyAllWindows()
+@app.route('/')
+def home():
+name = scanned_data.pop("name", None)
+return redirect(f"/success/{name}") if name else render_template_string(PAGE_HOME)
+@app.route('/scan')
+def scan():
+threading.Thread(target=scan_qr, daemon=True).start()
+return redirect('/')
+@app.route('/success/<name>')
+def success(name):
+return render_template_string(PAGE_SUCCESS, name=name)
+@app.route('/attendance')
+def attendance():
+with sqlite3.connect(DB) as c:
+rows = c.execute("SELECT * FROM attendance").fetchall()
+return render_template_string(PAGE_TABLE, rows=rows)
+@app.route('/clear')
+def clear_records():
+with sqlite3.connect(DB) as c:
+c.execute("DELETE FROM attendance")
+return redirect('/attendance')
+PAGE_HOME = '''
+<html>
+<head>
+<title>QR Attendance</title>
+<style>
+body {
+font-family: Segoe UI;
+background: linear-gradient(to right, #74ebd5, #acb6e5);
+text-align: center;
+padding: 40px;
+}
+.card {
+background: white;
+padding: 30px;
+border-radius: 12px;
+box-shadow: 0 6px 20px rgba(0,0,0,0.15);
+max-width: 400px;
+margin: auto;
+}
+a.button {
+display: block;
+margin: 15px auto;
+padding: 12px 20px;
+background: #3498db;
+color: #fff;
+border-radius: 8px;
+text-decoration: none;
+width: 80%;
+}
+a.button:nth-child(3) {
+background: #2ecc71;
+}
+a.button:hover {
+opacity: 0.85;
+}
+</style>
+</head>
+<body>
+<div class="card">
+<h1> QR Attendance</h1>
+<p>Show your QR code to mark the attendance</p>
+<a href="/scan" class="button"> Start Scan</a>
+<a href="/attendance" class="button"> View Records</a>
+</div>
+</body>
+</html>
+'''
+PAGE_SUCCESS = '''
+<html>
+<head>
+<title>Success</title>
+<style>
+body {
+font-family: Segoe UI;
+background: linear-gradient(to right, #ffecd2, #fcb69f);
+text-align: center;
+padding: 50px;
+}
+.card {
+background: white;
+padding: 30px;
+border-radius: 12px;
+box-shadow: 0 6px 20px rgba(0,0,0,0.15);
+}
+a {
+display: inline-block;
+margin: 10px;
+background: #34495e;
+color: white;
+padding: 10px 20px;
+border-radius: 6px;
+text-decoration: none;
+}
+h1 {
+color: #27ae60;
+}
+</style>
+</head>
+<body>
+<div class="card">
+<h1> Attendance Marked for {{ name }}</h1>
+<a href="/"> Home</a>
+<a href="/attendance"> View Records</a>
+</div>
+</body>
+</html>
+'''
+PAGE_TABLE = '''
+<html>
+<head>
+<title>Records</title>
+<style>
+body {
+font-family: Segoe UI;
+background: linear-gradient(to right, #dce35b, #45b649);
+text-align: center;
+padding: 40px;
+}
+table {
+margin: auto;
+width: 90%;
+border-collapse: collapse;
+background: white;
+border-radius: 12px;
+box-shadow: 0 6px 20px rgba(0,0,0,0.15);
+}
+th, td {
+padding: 12px;
+border: 1px solid #eee;
+}
+th {
+background: #3498db;
+color: white;
+}
+tr:nth-child(even) {
+background: #f9f9f9;
+}
+a {
+margin: 10px 8px;
+display: inline-block;
+padding: 10px 20px;
+background: #2c3e50;
+color: white;
+border-radius: 6px;
+text-decoration: none;
+}
+a.clear {
+background: #e74c3c;
+}
+</style>
+</head>
+<body>
+<h2> Attendance Records</h2>
+<table>
+<tr>
+<th>SI.NO</th>
+<th>Name / Roll No</th>
+<th>Date / Time</th>
+</tr>
+{% for r in rows %}
+<tr>
+<td>{{ r[0] }}</td>
+<td>{{ r[1] }}</td>
+<td>{{ r[2] }}</td>
+</tr>
+{% endfor %}
+</table>
+<a href="/">⬅ Home</a>
+<a href="/clear" class="clear">🗑 Clear All Records</a>
+</body>
+</html>
+'''
+if __name__ == '__main__':
+init_db()
+app.run(debug=False, port=5000)
